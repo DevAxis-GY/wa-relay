@@ -1,9 +1,11 @@
 require('dotenv').config({ quiet: true });
 
 const crypto = require('crypto');
+const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
 const { Client, LocalAuth } = require('whatsapp-web.js');
+const { createSendLog } = require('./sendLog');
 
 // ---------------------------------------------------------------------------
 // Config
@@ -25,7 +27,14 @@ const PORT = intFromEnv('PORT', 3000);
 const SEND_DELAY_MS = intFromEnv('SEND_DELAY_MS', 1500);
 const MAX_RECIPIENTS = intFromEnv('MAX_RECIPIENTS', 20);
 const SESSION_PATH = process.env.SESSION_PATH || '.wwebjs_auth';
+const LOG_STORAGE = (process.env.LOG_STORAGE || 'memory').trim().toLowerCase();
+const LOG_FILE = process.env.LOG_FILE || 'logs/sends.json';
 const MAX_MESSAGE_LENGTH = 4096;
+
+if (LOG_STORAGE !== 'memory' && LOG_STORAGE !== 'file') {
+  console.error('LOG_STORAGE must be "memory" or "file".');
+  process.exit(1);
+}
 
 if (API_KEY.length < 16) {
   console.error('API_KEY is missing or shorter than 16 characters. Set it in .env.');
@@ -164,6 +173,34 @@ function keyFromHeaders(req) {
 
 function requireApiKey(req, res, next) {
   if (!isValidKey(keyFromHeaders(req))) return res.status(401).json({ error: 'Missing or invalid API key' });
+  req.authenticated = true;
+  next();
+}
+
+// ---------------------------------------------------------------------------
+// Send log (shown in the web UI). Console logs stay free of message text.
+// ---------------------------------------------------------------------------
+
+const sendLog = createSendLog({ storage: LOG_STORAGE, file: LOG_FILE });
+
+// Records every /send response. Body fields are only kept for authenticated
+// requests, so a caller without the key can't write text into the log.
+function recordSend(req, res, next) {
+  const json = res.json.bind(res);
+  res.json = (body) => {
+    const { to, message } = (req.authenticated && req.body) || {};
+    sendLog.add({
+      id: crypto.randomUUID(),
+      time: new Date().toISOString(),
+      source: req.get('x-wa-relay-source') === 'ui' ? 'ui' : 'api',
+      code: res.statusCode,
+      to: typeof to === 'string' || Array.isArray(to) ? to : undefined,
+      message: typeof message === 'string' ? message : undefined,
+      results: body.results,
+      error: body.error,
+    });
+    return json(body);
+  };
   next();
 }
 
@@ -173,10 +210,22 @@ function requireApiKey(req, res, next) {
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json());
 
 app.get('/status', (req, res) => {
   res.json({ state, ready: state === 'ready' });
+});
+
+app.get('/ui', (req, res) => {
+  if (!isValidKey(typeof req.query.key === 'string' ? req.query.key : '')) {
+    return res.status(401).json({ error: 'Missing or invalid API key' });
+  }
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  res.sendFile(path.join(__dirname, 'public', 'ui.html'));
+});
+
+app.get('/log', requireApiKey, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ storage: sendLog.storage, entries: sendLog.list() });
 });
 
 app.get('/qr', async (req, res) => {
@@ -220,7 +269,7 @@ app.get('/qr', async (req, res) => {
 </html>`);
 });
 
-app.post('/send', requireApiKey, async (req, res) => {
+app.post('/send', recordSend, requireApiKey, express.json(), async (req, res) => {
   const { to, message } = req.body || {};
 
   // Validate body
@@ -276,6 +325,7 @@ app.use((err, req, res, next) => {
 // Bound to localhost: use a reverse proxy or tunnel to reach it from elsewhere.
 const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`[http] wa-relay listening on http://localhost:${PORT}`);
+  console.log(`[http] web UI: http://localhost:${PORT}/ui?key=<API_KEY> (send log: ${LOG_STORAGE === 'file' ? LOG_FILE : 'memory'})`);
 });
 server.on('error', (err) => {
   console.error(`[http] could not start server: ${err.message}`);

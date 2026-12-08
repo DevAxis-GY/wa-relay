@@ -26,6 +26,7 @@ Testing WhatsApp notifications usually means setting up a Meta business account,
 - Checks that a number is on WhatsApp before sending
 - Saved session, so you only scan the QR code once
 - Browser page for scanning the QR code
+- Web page for sending test messages and viewing recent sends with their status codes
 
 ## Self-hosting
 
@@ -65,18 +66,26 @@ npm start
 
 The session is saved to disk, so restarts don't need a new scan.
 
+### Send a test message
+
+Open `http://localhost:3000/ui?key=YOUR_API_KEY`. The page has a form for sending a message and a log of recent `/send` calls from any app, with the status code and per-recipient result of each.
+
+The log keeps the newest 200 calls, including the message text. By default it's kept in memory and clears on restart; set `LOG_STORAGE=file` to save it to disk.
+
 ### Configuration
 
 All settings are environment variables, read from `.env`:
 
-| Variable          | Required | Default        | Description                                                                 |
-| ----------------- | -------- | -------------- | --------------------------------------------------------------------------- |
-| `API_KEY`         | Yes      | —              | Secret that callers send in the `x-api-key` header. Minimum 16 characters.  |
-| `PORT`            | No       | `3000`         | Port for the HTTP server.                                                   |
-| `ALLOWED_NUMBERS` | No       | empty (any)    | Comma-separated numbers allowed to receive messages. Strongly recommended.  |
-| `SEND_DELAY_MS`   | No       | `1500`         | Minimum gap between messages, in ms. A small random delay is added.         |
-| `MAX_RECIPIENTS`  | No       | `20`           | Maximum numbers per `/send` request.                                        |
-| `SESSION_PATH`    | No       | `.wwebjs_auth` | Folder where the WhatsApp session is stored.                                |
+| Variable          | Required | Default           | Description                                                                |
+| ----------------- | -------- | ----------------- | -------------------------------------------------------------------------- |
+| `API_KEY`         | Yes      | —                 | Secret that callers send in the `x-api-key` header. Minimum 16 characters. |
+| `PORT`            | No       | `3000`            | Port for the HTTP server.                                                  |
+| `ALLOWED_NUMBERS` | No       | empty (any)       | Comma-separated numbers allowed to receive messages. Strongly recommended. |
+| `SEND_DELAY_MS`   | No       | `1500`            | Minimum gap between messages, in ms. A small random delay is added.        |
+| `MAX_RECIPIENTS`  | No       | `20`              | Maximum numbers per `/send` request.                                       |
+| `SESSION_PATH`    | No       | `.wwebjs_auth`    | Folder where the WhatsApp session is stored.                               |
+| `LOG_STORAGE`     | No       | `memory`          | Where the send log is kept: `memory` (clears on restart) or `file`.        |
+| `LOG_FILE`        | No       | `logs/sends.json` | File for the send log when `LOG_STORAGE=file`. Contains message text.      |
 
 ### Making it reachable from other machines
 
@@ -142,6 +151,33 @@ Public health check. Returns no sensitive data.
 ### `GET /qr?key=YOUR_API_KEY`
 
 Page that shows the QR code for linking WhatsApp. It refreshes itself until the account is linked.
+
+### `GET /ui?key=YOUR_API_KEY`
+
+Page for sending test messages and viewing the send log. Messages sent from it go through `POST /send` like any other app's.
+
+### `GET /log`
+
+Protected. Returns the send log, newest first, up to 200 entries.
+
+```json
+{
+  "storage": "memory",
+  "entries": [
+    {
+      "id": "6f1c…",
+      "time": "2026-12-08T17:42:05.123Z",
+      "source": "api",
+      "code": 200,
+      "to": "15550102030",
+      "message": "Your order #1042 has shipped 📦",
+      "results": [{ "to": "15550102030", "status": "sent", "messageId": "true_15550102030@c.us_3EB0..." }]
+    }
+  ]
+}
+```
+
+`source` is `ui` for messages sent from the web page and `api` for everything else. Failed requests are logged too, with an `error` field instead of `results`. For requests with a missing or wrong API key, only the time and status code are recorded.
 
 ## Usage examples
 

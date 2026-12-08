@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>wa-relay</title>
+  <style>
+    :root {
+      --paper: #f3f5f7;
+      --surface: #ffffff;
+      --ink: #1d2733;
+      --muted: #5c6875;
+      --rule: #d6dce2;
+      --signal: #2747c9;
+      --signal-ink: #ffffff;
+      --sent: #1e7550;
+      --failed: #b23a30;
+      --warn: #8c6510;
+      --flash: #e3e9ff;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #131a21;
+        --surface: #1b242d;
+        --ink: #e4e9ee;
+        --muted: #9aa6b2;
+        --rule: #2d3843;
+        --signal: #8ea4ff;
+        --signal-ink: #10172a;
+        --sent: #5cc79a;
+        --failed: #f08a80;
+        --warn: #e0b34f;
+        --flash: #23305a;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 16px/1.5 var(--sans);
+    }
+    a { color: var(--signal); }
+    :focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+
+    /* Top bar: app name and WhatsApp connection */
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem 2rem;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 1.5rem 1.5rem 1.25rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .brand { margin: 0; font-weight: 700; font-size: 1.125rem; letter-spacing: -0.01em; }
+    .conn { margin: 0; color: var(--muted); }
+    .conn::before {
+      content: "";
+      display: inline-block;
+      width: 0.6em;
+      height: 0.6em;
+      margin-right: 0.5em;
+      border-radius: 50%;
+      background: var(--muted);
+      vertical-align: 0.05em;
+    }
+    .conn[data-state="ready"]::before { background: var(--sent); }
+    .conn[data-state="qr"]::before,
+    .conn[data-state="disconnected"]::before { background: var(--warn); }
+    .conn[data-state="auth_failure"]::before,
+    .conn[data-state="offline"]::before { background: var(--failed); }
+
+    /* Two columns: form on the left, log on the right */
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+      gap: 3rem;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 4rem;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .layout { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
+    }
+
+    h1, h2 { margin: 0 0 1.25rem; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.01em; }
+
+    /* Send form */
+    .compose {
+      position: sticky;
+      top: 1.5rem;
+      padding: 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+    }
+    @media (max-width: 820px) { .compose { position: static; } }
+    label { display: block; font-weight: 600; margin-bottom: 0.35rem; }
+    textarea {
+      display: block;
+      width: 100%;
+      padding: 0.6rem 0.7rem;
+      font: inherit;
+      color: var(--ink);
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      resize: vertical;
+    }
+    #to { font-family: var(--mono); font-size: 0.95rem; }
+    .hint { margin: 0.35rem 0 1.25rem; font-size: 0.875rem; color: var(--muted); }
+    .counter { text-align: right; font-variant-numeric: tabular-nums; }
+    .counter.over { color: var(--failed); }
+    button {
+      width: 100%;
+      padding: 0.7rem 1rem;
+      font: inherit;
+      font-weight: 600;
+      color: var(--signal-ink);
+      background: var(--signal);
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: progress; }
+    .result { margin: 1rem 0 0; font-size: 0.95rem; }
+    .result:empty { display: none; }
+    .result[data-tone="ok"] { color: var(--sent); }
+    .result[data-tone="bad"] { color: var(--failed); }
+
+    /* Log */
+    .log-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; }
+    .log-head h2 { margin-bottom: 0.5rem; }
+    .log-head .hint { margin: 0 0 0.5rem; }
+    .entries { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+    .entry {
+      display: grid;
+      grid-template-columns: 4.25rem minmax(0, 1fr);
+      gap: 1rem;
+      padding: 1.1rem 0.5rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .entry.fresh { animation: flash 1.6s ease-out; }
+    @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+    @media (prefers-reduced-motion: reduce) { .entry.fresh { animation: none; } }
+
+    /* The status code is the anchor of each row */
+    .code {
+      font-family: var(--mono);
+      font-size: 1.75rem;
+      font-weight: 700;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .code[data-tone="ok"] { color: var(--sent); }
+    .code[data-tone="warn"] { color: var(--warn); }
+    .code[data-tone="bad"] { color: var(--failed); }
+
+    .meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin: 0 0 0.4rem; font-size: 0.875rem; color: var(--muted); }
+    .meta .meaning { color: var(--ink); font-weight: 600; }
+    .msg { margin: 0 0 0.6rem; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 70ch; }
+    .msg.none { color: var(--muted); font-style: italic; }
+    .error { margin: 0 0 0.4rem; font-size: 0.95rem; color: var(--failed); }
+    .error[data-tone="warn"] { color: var(--warn); }
+
+    .recipients { list-style: none; margin: 0; padding: 0; font-size: 0.95rem; }
+    .recipients li { display: flex; flex-wrap: wrap; gap: 0 0.6rem; align-items: baseline; }
+    .mark { width: 1ch; font-weight: 700; text-align: center; }
+    .num { font-family: var(--mono); font-size: 0.9rem; }
+    .why { color: var(--muted); }
+    [data-status="sent"] .mark { color: var(--sent); }
+    [data-status="failed"] .mark { color: var(--failed); }
+    [data-status="skipped"] .mark { color: var(--warn); }
+
+    .empty { margin: 1.5rem 0; color: var(--muted); }
+    .empty code, .hint code { font-family: var(--mono); font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <p class="brand">wa-relay</p>
+    <p class="conn" id="conn" data-state="starting" role="status">Checking WhatsApp…</p>
+  </header>
+
+  <main class="layout">
+    <section class="compose" aria-labelledby="compose-title">
+      <h1 id="compose-title">Send a test message</h1>
+      <form id="send-form" novalidate>
+        <label for="to">To</label>
+        <textarea id="to" name="to" rows="3" autocomplete="off" spellcheck="false" placeholder="+1 555 010 2030"></textarea>
+        <p class="hint">Include the country code. Put each number on its own line, or separate them with commas.</p>
+
+        <label for="message">Message</label>
+        <textarea id="message" name="message" rows="6"></textarea>
+        <p class="hint counter" id="counter">0 / 4096</p>
+
+        <button type="submit" id="send">Send message</button>
+      </form>
+      <p class="result" id="result" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="log-title">
+      <div class="log-head">
+        <h2 id="log-title">Recent sends</h2>
+        <p class="hint" id="log-meta"></p>
+      </div>
+      <ol class="entries" id="entries"></ol>
+      <p class="empty" id="empty" hidden>Nothing sent yet. Send a message with the form, or call <code>POST /send</code> from your app.</p>
+    </section>
+  </main>
+
+  <script>
+    const KEY = new URLSearchParams(location.search).get('key') || '';
+    const MAX = 4096;
+    const MEANING = {
+      200: 'Sent',
+      400: 'Invalid request',
+      401: 'Wrong or missing API key',
+      422: 'Nothing sent',
+      500: 'Server error',
+      503: 'WhatsApp not linked',
+    };
+    const MARK = { sent: '✓', failed: '✕', skipped: '–' };
+
+    const $ = (id) => document.getElementById(id);
+    let lastSeen = null; // id of the newest entry already rendered
+    let flashId = null;  // entry to highlight on this render only
+
+    // Small DOM helper: always sets text, never HTML
+    function el(tag, props = {}, children = []) {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'text') node.textContent = v;
+        else if (k === 'dataset') Object.assign(node.dataset, v);
+        else node.setAttribute(k, v);
+      }
+      for (const child of children) if (child) node.append(child);
+      return node;
+    }
+
+    function api(path, options = {}) {
+      return fetch(path, {
+        ...options,
+        headers: { 'x-api-key': KEY, 'x-wa-relay-source': 'ui', ...(options.headers || {}) },
+      });
+    }
+
+    const toneFor = (code) => (code >= 200 && code < 300 ? 'ok' : code === 422 || code >= 500 ? 'bad' : 'warn');
+
+    function formatTime(iso) {
+      const d = new Date(iso);
+      const sameDay = d.toDateString() === new Date().toDateString();
+      const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return sameDay ? time : `${d.toLocaleDateString()} ${time}`;
+    }
+
+    function plural(n, word) {
+      return `${n} ${word}${n === 1 ? '' : 's'}`;
+    }
+
+    // WhatsApp connection status in the top bar
+    async function refreshStatus() {
+      const conn = $('conn');
+      const qrLink = () => el('a', { href: `/qr?key=${encodeURIComponent(KEY)}`, text: 'Scan the QR code' });
+      try {
+        const { state } = await (await fetch('/status')).json();
+        conn.dataset.state = state;
+        conn.replaceChildren();
+        if (state === 'ready') conn.append('WhatsApp is linked');
+        else if (state === 'qr') conn.append("WhatsApp isn't linked yet. ", qrLink());
+        else if (state === 'disconnected') conn.append('WhatsApp disconnected. Reconnecting…');
+        else if (state === 'auth_failure') conn.append("Couldn't restore the WhatsApp session. See Troubleshooting in the README.");
+        else conn.append('Starting WhatsApp…');
+      } catch {
+        conn.dataset.state = 'offline';
+        conn.textContent = "Can't reach wa-relay. Is the server running?";
+      }
+    }
+
+    function renderEntry(entry) {
+      const recipients = (entry.results || []).map((r) =>
+        el('li', { dataset: { status: r.status } }, [
+          el('span', { class: 'mark', 'aria-hidden': 'true', text: MARK[r.status] || '?' }),
+          el('span', { class: 'num', text: r.to }),
+          el('span', { class: 'why', text: r.status === 'sent' ? 'Sent' : `${r.status === 'failed' ? 'Failed' : 'Skipped'}: ${r.reason || 'no reason given'}` }),
+        ]),
+      );
+
+      // Requests rejected before sending have no per-recipient results: show what was asked for
+      let requested = null;
+      if (!recipients.length && entry.to !== undefined) {
+        const list = (Array.isArray(entry.to) ? entry.to : [entry.to]).map((n) => String(n).trim()).filter(Boolean);
+        if (list.length) requested = el('p', { class: 'meta', text: `To: ${list.join(', ')}` });
+      }
+
+      const hasMessage = typeof entry.message === 'string';
+      return el('li', { class: entry.id === flashId ? 'entry fresh' : 'entry' }, [
+        el('div', { class: 'code', dataset: { tone: toneFor(entry.code) }, title: `HTTP ${entry.code}`, text: String(entry.code) }),
+        el('div', {}, [
+          el('p', { class: 'meta' }, [
+            el('span', { class: 'meaning', text: MEANING[entry.code] || `HTTP ${entry.code}` }),
+            el('time', { datetime: entry.time, title: new Date(entry.time).toString(), text: formatTime(entry.time) }),
+            el('span', { text: entry.source === 'ui' ? 'From this page' : 'From an app' }),
+          ]),
+          el('p', {
+            class: hasMessage ? 'msg' : 'msg none',
+            text: hasMessage ? entry.message : entry.code === 401 ? 'Not recorded for requests without a valid key' : 'No message',
+          }),
+          entry.error ? el('p', { class: 'error', dataset: { tone: toneFor(entry.code) }, text: entry.error }) : null,
+          requested,
+          recipients.length ? el('ul', { class: 'recipients' }, recipients) : null,
+        ]),
+      ]);
+    }
+
+    // highlightNewest: flash the top entry once (used right after a send from this page)
+    async function refreshLog(highlightNewest = false) {
+      try {
+        const res = await api('/log');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const { storage, entries } = await res.json();
+        $('log-meta').textContent = storage === 'file'
+          ? 'Saved on the server, keeps the newest 200'
+          : 'Kept in memory, clears when the server restarts';
+        const newest = entries[0] ? entries[0].id : 'none';
+        if (!highlightNewest && newest === lastSeen) return;
+        lastSeen = newest;
+        flashId = highlightNewest ? newest : null;
+        $('entries').replaceChildren(...entries.map(renderEntry));
+        $('empty').hidden = entries.length > 0;
+      } catch (err) {
+        $('log-meta').textContent = `Couldn't load the log (${err.message}).`;
+      }
+    }
+
+    // Character counter
+    $('message').addEventListener('input', () => {
+      const n = $('message').value.length;
+      $('counter').textContent = `${n} / ${MAX}`;
+      $('counter').classList.toggle('over', n > MAX);
+    });
+
+    // Send from the form. Validation is left to the server so its 400s show up in the log too.
+    $('send-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const numbers = $('to').value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+      const result = $('result');
+      const button = $('send');
+      button.disabled = true;
+      button.textContent = numbers.length > 1 ? `Sending to ${numbers.length} numbers…` : 'Sending…';
+      result.textContent = '';
+
+      try {
+        const res = await api('/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ to: numbers.length === 1 ? numbers[0] : numbers, message: $('message').value }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (body.results) {
+          const sent = body.results.filter((r) => r.status === 'sent').length;
+          result.dataset.tone = sent > 0 ? 'ok' : 'bad';
+          result.textContent = `Sent to ${sent} of ${plural(body.results.length, 'number')}.`;
+        } else {
+          result.dataset.tone = 'bad';
+          result.textContent = `Not sent (HTTP ${res.status}): ${body.error || 'unknown error'}.`;
+        }
+        await refreshLog(true);
+      } catch (err) {
+        result.dataset.tone = 'bad';
+        result.textContent = `Couldn't reach wa-relay: ${err.message}`;
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Send message';
+      }
+    });
+
+    refreshStatus();
+    refreshLog();
+    setInterval(refreshStatus, 5000);
+    setInterval(refreshLog, 5000);
+  </script>
+</body>
+</html>
