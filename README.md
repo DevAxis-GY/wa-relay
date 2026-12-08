@@ -40,7 +40,7 @@ Testing WhatsApp notifications usually means setting up a Meta business account,
 ### Install
 
 ```bash
-git clone https://github.com/<owner>/wa-relay.git
+git clone git@github.com:DevAxis-GY/wa-relay.git
 cd wa-relay
 npm install
 cp .env.example .env
