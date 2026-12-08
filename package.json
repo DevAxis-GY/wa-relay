@@ -1,0 +1,26 @@
+{
+  "name": "wa-relay",
+  "version": "1.0.0",
+  "description": "Self-hosted HTTP relay for sending WhatsApp messages from any app during development.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "whatsapp",
+    "whatsapp-web.js",
+    "relay",
+    "http",
+    "development"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4",
+    "whatsapp-web.js": "github:pedroslopez/whatsapp-web.js#38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2"
+  }
+}
